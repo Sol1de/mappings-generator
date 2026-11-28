@@ -141,6 +141,7 @@
     { "id": "minecraft.attribute_map.attributes", "owner": "minecraft.attribute_map", "mojang": "attributes", "type": { "kind": "external", "runtime_name": "java/util/Map" } },
     { "id": "minecraft.key_mapping.click_count", "owner": "minecraft.key_mapping", "mojang": "clickCount", "type": { "kind": "primitive", "name": "int" } },
     { "id": "minecraft.key_mapping.key", "owner": "minecraft.key_mapping", "mojang": "key", "type": { "kind": "class", "id": "minecraft.input_constants_key" } },
+    { "id": "minecraft.key_mapping.down", "owner": "minecraft.key_mapping", "mojang": "isDown", "type": { "kind": "primitive", "name": "boolean" } },
     { "id": "minecraft.input_constants_type.mouse", "owner": "minecraft.input_constants_type", "mojang": "MOUSE", "type": { "kind": "class", "id": "minecraft.input_constants_type" } },
     { "id": "minecraft.options.key_attack", "owner": "minecraft.options", "mojang": "keyAttack", "type": { "kind": "class", "id": "minecraft.key_mapping" } },
     { "id": "minecraft.options.key_use", "owner": "minecraft.options", "mojang": "keyUse", "type": { "kind": "class", "id": "minecraft.key_mapping" } },
