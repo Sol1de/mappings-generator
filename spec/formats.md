@@ -125,6 +125,11 @@ Any entry may add `mojang_by_version` (`{ "<minecraft_version>": "<name>" }`) fo
 renamed (1.21.11: `ResourceLocation` → `Identifier`). Types reference classes by catalog id;
 `external` types must not name a mapped game class.
 
+Versions without Mojang mappings (1.7.10 to 1.8.9) name symbols by MCP name instead: `mcp` (internal
+name for classes, member name otherwise) and `mcp_by_version` (same shape as `mojang_by_version`)
+for symbols MCP named differently across versions. A file without Mojang names is looked up by its
+MCP names; a symbol that exists in its version but has no MCP name fails the export.
+
 Optional per-version fields, for symbols that are not the same in every Minecraft version:
 
 | Field | On | Meaning |
@@ -137,7 +142,8 @@ A member that exists in a version needs its owner and the classes of its signatu
 otherwise the export fails.
 
 For each input file: classes are found by Mojang name (the `mojang` names, or `runtime` when the
-runtime namespace is `mojang`); each member is looked up by Mojang name and runtime descriptor in
+runtime namespace is `mojang`), or by MCP name when the file has no Mojang names (the `mcp` names,
+or `runtime` when the runtime namespace is `mcp`); each member is looked up by that name and runtime descriptor in
 its owner, then in its ancestors; the class that declares it must be a catalog class and becomes
 the record `owner`. `static` comes from the file. Any missing symbol, undeclared owner or two ids
 on one runtime member fails the export with every problem listed.
