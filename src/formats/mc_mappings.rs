@@ -22,14 +22,27 @@ pub enum Type {
     Void,
 }
 
-/// The Mojang name for `version`: `mojang`, unless `mojang_by_version` overrides it
-/// (renamed symbols).
+/// The name to look up in `version`: Mojang names (`mojang`, unless `mojang_by_version`
+/// overrides it for renamed symbols), or MCP names for files without Mojang names (`mcp`,
+/// unless `mcp_by_version` overrides it). `None`: the symbol has no MCP name for `version`.
 fn for_version<'a>(
-    mojang: &'a str,
-    by_version: &'a BTreeMap<String, String>,
+    (mojang, mojang_by_version): (&'a str, &'a BTreeMap<String, String>),
+    (mcp, mcp_by_version): (&'a Option<String>, &'a BTreeMap<String, String>),
     version: &str,
-) -> &'a str {
-    by_version.get(version).map_or(mojang, String::as_str)
+    use_mcp: bool,
+) -> Option<&'a str> {
+    if use_mcp {
+        mcp_by_version
+            .get(version)
+            .or(mcp.as_ref())
+            .map(String::as_str)
+    } else {
+        Some(
+            mojang_by_version
+                .get(version)
+                .map_or(mojang, String::as_str),
+        )
+    }
 }
 
 /// Whether a symbol limited to `versions` (empty: every version) exists in `version`.
@@ -44,6 +57,11 @@ pub struct CatalogClass {
     pub mojang: String,
     #[serde(default)]
     pub mojang_by_version: BTreeMap<String, String>,
+    /// MCP name, for Minecraft versions without Mojang mappings (1.7.10 to 1.8.9).
+    #[serde(default)]
+    pub mcp: Option<String>,
+    #[serde(default)]
+    pub mcp_by_version: BTreeMap<String, String>,
     /// Minecraft versions the symbol exists in; empty means all of them.
     #[serde(default)]
     pub versions: Vec<String>,
@@ -57,6 +75,11 @@ pub struct CatalogField {
     pub mojang: String,
     #[serde(default)]
     pub mojang_by_version: BTreeMap<String, String>,
+    /// MCP name, for Minecraft versions without Mojang mappings (1.7.10 to 1.8.9).
+    #[serde(default)]
+    pub mcp: Option<String>,
+    #[serde(default)]
+    pub mcp_by_version: BTreeMap<String, String>,
     #[serde(default)]
     pub versions: Vec<String>,
     #[serde(rename = "type")]
@@ -74,6 +97,11 @@ pub struct CatalogMethod {
     pub mojang: String,
     #[serde(default)]
     pub mojang_by_version: BTreeMap<String, String>,
+    /// MCP name, for Minecraft versions without Mojang mappings (1.7.10 to 1.8.9).
+    #[serde(default)]
+    pub mcp: Option<String>,
+    #[serde(default)]
+    pub mcp_by_version: BTreeMap<String, String>,
     #[serde(default)]
     pub versions: Vec<String>,
     pub parameters: Vec<Type>,
@@ -265,21 +293,29 @@ impl Catalog {
     }
 }
 
-/// Keys of the `names` objects holding Mojang names for classes and members in `file`.
-fn mojang_keys(file: &File) -> Result<(&'static str, &'static str), String> {
-    let pick = |alias: &serde_json::Value| -> Result<&'static str, String> {
+/// Keys of the `names` objects holding the catalog's names for classes and members in `file`,
+/// and whether they are MCP names (files without Mojang names: Minecraft 1.7.10 to 1.8.9).
+fn name_keys(file: &File) -> Result<(&'static str, &'static str, bool), String> {
+    let has = |ns: &str| file.namespaces.iter().any(|n| n == ns);
+    let pick = |alias: &serde_json::Value| -> Result<(&'static str, bool), String> {
         match alias.as_str() {
-            Some("mojang") => Ok("runtime"),
-            _ if file.namespaces.iter().any(|n| n == "mojang") => Ok("mojang"),
-            _ => Err("no Mojang names in this file".into()),
+            Some("mojang") => Ok(("runtime", false)),
+            _ if has("mojang") => Ok(("mojang", false)),
+            Some("mcp") => Ok(("runtime", true)),
+            _ if has("mcp") => Ok(("mcp", true)),
+            _ => Err("no Mojang or MCP names in this file".into()),
         }
     };
     let runtime = &file.aliases["runtime"];
-    if runtime.is_string() {
-        Ok((pick(runtime)?, pick(runtime)?))
+    let ((ck, c_mcp), (mk, m_mcp)) = if runtime.is_string() {
+        (pick(runtime)?, pick(runtime)?)
     } else {
-        Ok((pick(&runtime["classes"])?, pick(&runtime["members"])?))
+        (pick(&runtime["classes"])?, pick(&runtime["members"])?)
+    };
+    if c_mcp != m_mcp {
+        return Err("classes and members use different naming schemes".into());
     }
+    Ok((ck, mk, c_mcp))
 }
 
 fn primitive_desc(name: &str) -> char {
@@ -380,7 +416,7 @@ fn find<'f>(
 /// Builds the profile of one configuration. Returns every unresolved symbol on failure.
 pub fn profile(catalog: &Catalog, file: &File, profile_id: &str) -> Result<Profile, Vec<String>> {
     let version = file.configuration.minecraft_version.as_str();
-    let (ck, mk) = mojang_keys(file).map_err(|e| vec![e])?;
+    let (ck, mk, use_mcp) = name_keys(file).map_err(|e| vec![e])?;
     let by_mojang: HashMap<&str, &ClassRec> = file
         .classes
         .iter()
@@ -396,7 +432,15 @@ pub fn profile(catalog: &Catalog, file: &File, profile_id: &str) -> Result<Profi
         .iter()
         .filter(|c| exists_in(&c.versions, version))
     {
-        let name = for_version(&c.mojang, &c.mojang_by_version, version);
+        let Some(name) = for_version(
+            (&c.mojang, &c.mojang_by_version),
+            (&c.mcp, &c.mcp_by_version),
+            version,
+            use_mcp,
+        ) else {
+            errors.push(format!("class {} has no MCP name for {version}", c.id));
+            continue;
+        };
         match by_mojang.get(name) {
             Some(rec) => {
                 let rt = rec.names["runtime"].as_str();
@@ -476,7 +520,15 @@ pub fn profile(catalog: &Catalog, file: &File, profile_id: &str) -> Result<Profi
                 continue;
             }
         };
-        let name = for_version(&f.mojang, &f.mojang_by_version, version);
+        let Some(name) = for_version(
+            (&f.mojang, &f.mojang_by_version),
+            (&f.mcp, &f.mcp_by_version),
+            version,
+            use_mcp,
+        ) else {
+            errors.push(format!("field {} has no MCP name for {version}", f.id));
+            continue;
+        };
         match find(&by_runtime, mk, owner, name, &desc, false) {
             Some((decl, rt_name, is_static)) => match id_of_rt.get(decl) {
                 Some(owner) if seen_members.insert(('f', decl, rt_name, desc.clone())) => fields
@@ -520,7 +572,15 @@ pub fn profile(catalog: &Catalog, file: &File, profile_id: &str) -> Result<Profi
                 continue;
             }
         };
-        let name = for_version(&m.mojang, &m.mojang_by_version, version);
+        let Some(name) = for_version(
+            (&m.mojang, &m.mojang_by_version),
+            (&m.mcp, &m.mcp_by_version),
+            version,
+            use_mcp,
+        ) else {
+            errors.push(format!("method {} has no MCP name for {version}", m.id));
+            continue;
+        };
         match find(&by_runtime, mk, owner, name, &desc, true) {
             Some((decl, rt_name, is_static)) => match id_of_rt.get(decl) {
                 Some(owner) if seen_members.insert(('m', decl, rt_name, desc.clone())) => methods
@@ -684,6 +744,17 @@ mod tests {
 
     /// A two-class file; Mojang names are either extra keys or the runtime names themselves.
     fn file(launcher: &str, loader: &str, version: &str, runtime_is_mojang: bool) -> File {
+        named_file(launcher, loader, version, runtime_is_mojang, "mojang")
+    }
+
+    /// Same, with the catalog names under the `named` namespace (`mojang` or `mcp`).
+    fn named_file(
+        launcher: &str,
+        loader: &str,
+        version: &str,
+        runtime_is_mojang: bool,
+        named: &str,
+    ) -> File {
         let (client, entity, player, tick) = (
             "net/minecraft/client/Minecraft",
             "net/minecraft/Entity",
@@ -696,14 +767,17 @@ mod tests {
             if runtime_is_mojang {
                 serde_json::json!({ "runtime": mojang })
             } else {
-                serde_json::json!({ "runtime": obf, "mojang": mojang })
+                let mut names = serde_json::Map::new();
+                names.insert("runtime".into(), obf.into());
+                names.insert(named.into(), mojang.into());
+                serde_json::Value::Object(names)
             }
         };
         let value = serde_json::json!({
             "format": "mappings", "format_version": 1,
             "configuration": { "minecraft_version": version, "launcher": launcher, "loader": loader },
-            "namespaces": if runtime_is_mojang { serde_json::json!(["runtime"]) } else { serde_json::json!(["runtime", "mojang"]) },
-            "aliases": { "runtime": if runtime_is_mojang { "mojang" } else { "official" } },
+            "namespaces": if runtime_is_mojang { serde_json::json!(["runtime"]) } else { serde_json::json!(["runtime", named]) },
+            "aliases": { "runtime": if runtime_is_mojang { named } else { "official" } },
             "classes": [
                 { "names": names("a", client), "super": rt("b", entity), "interfaces": [],
                   "fields": [{ "names": names("c", player), "descriptor": format!("L{};", rt("b", entity)), "access": 1, "static": false }],
@@ -828,6 +902,56 @@ mod tests {
         c.classes[1]
             .mojang_by_version
             .insert("1.21".into(), "net/minecraft/Entity".into());
+        assert!(export(&c, &[file("official", "vanilla", "1.21", false)], 1).is_ok());
+    }
+
+    #[test]
+    fn mcp_names_for_files_without_mojang_names() {
+        let legacy = || {
+            [
+                named_file("official", "vanilla", "1.8.9", false, "mcp"),
+                named_file("lunar", "lunar", "1.8.9", true, "mcp"),
+            ]
+        };
+        // Mojang names are never looked up in an MCP file.
+        let err = export(&catalog(), &legacy(), 1).unwrap_err();
+        assert!(
+            err.iter()
+                .any(|e| e.contains("class minecraft.client has no MCP name for 1.8.9")),
+            "{err:?}"
+        );
+        let mut c = catalog();
+        c.classes[0].mcp = Some("net/minecraft/client/Minecraft".into());
+        c.classes[1].mcp = Some("net/minecraft/OldEntity".into());
+        c.classes[1]
+            .mcp_by_version
+            .insert("1.8.9".into(), "net/minecraft/Entity".into());
+        c.fields[0].mcp = Some("player".into());
+        c.methods[0].mcp = Some("<init>".into());
+        c.methods[1].mcp = Some("tick".into());
+        let d = export(&c, &legacy(), 1).unwrap();
+        let rt = |launcher: &str| {
+            let cfg = d
+                .configurations
+                .iter()
+                .find(|x| x.launcher == launcher)
+                .unwrap();
+            let p = d
+                .profiles
+                .iter()
+                .find(|p| p.profile_id == cfg.profile_id)
+                .unwrap();
+            (
+                p.classes[1].runtime_name.clone(),
+                p.fields[0].runtime_name.clone(),
+            )
+        };
+        assert_eq!(rt("standard"), ("b".into(), "c".into()));
+        assert_eq!(
+            rt("lunar"),
+            ("net/minecraft/Entity".into(), "player".into())
+        );
+        // A Mojang file still ignores MCP names.
         assert!(export(&c, &[file("official", "vanilla", "1.21", false)], 1).is_ok());
     }
 
