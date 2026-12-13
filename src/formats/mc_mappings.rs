@@ -185,6 +185,22 @@ pub struct CatalogIds {
     pub scoped: Vec<VersionScope>,
 }
 
+/// `catalog.json` of a data directory: the dataset without its configurations and profiles.
+#[derive(Debug, Serialize)]
+pub struct CatalogFile<'a> {
+    pub schema_version: u32,
+    pub data_version: u64,
+    pub catalog: &'a CatalogIds,
+}
+
+/// `<version>/<launcher>/<loader>/mappings.json` of a data directory: one profile's tables.
+#[derive(Debug, Serialize)]
+pub struct TablesFile<'a> {
+    pub classes: &'a [ClassRecord],
+    pub fields: &'a [FieldRecord],
+    pub methods: &'a [MethodRecord],
+}
+
 #[derive(Debug, Serialize)]
 pub struct Dataset {
     pub schema_version: u32,

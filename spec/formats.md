@@ -149,7 +149,9 @@ the record `owner`. `static` comes from the file. Any missing symbol, undeclared
 on one runtime member fails the export with every problem listed.
 
 Launchers map to `standard`/`lunar`, loaders to `none` (vanilla, Lunar module without loader),
-`fabric`, `forge`; other loaders are rejected. Configurations whose records are identical share one
-profile, named after all of them (`mc1_21_lunar_fabric.mc1_21_standard_fabric`). Output: the
-dataset (`--data-version` is its `data_version`) and `<name>.provenance.json` (catalog SHA-256 and,
-per input, file name, SHA-256, configuration and provenance). Same inputs give the same bytes.
+`fabric`, `forge`; other loaders are rejected. Output (`-o`, a directory): `catalog.json`
+(`schema_version`, `data_version` from `--data-version`, `catalog`) and, per configuration,
+`<version>/<launcher>/<loader>/mappings.json` (its `classes`, `fields` and `methods`, written in
+full even when another configuration has identical records) and `provenance.json` (generator,
+`data_version`, catalog SHA-256 and the input's file name, SHA-256, configuration and
+provenance). Same inputs give the same bytes.
