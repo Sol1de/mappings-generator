@@ -125,7 +125,8 @@ enum Command {
         #[command(subcommand)]
         action: CacheAction,
     },
-    /// Convert generated files into an mc-mappings dataset (table format schema 2).
+    /// Convert generated files into an mc-mappings data directory (table format schema 2):
+    /// `catalog.json` and `<version>/<launcher>/<loader>/{mappings,provenance}.json`.
     McMappings {
         /// Semantic catalog (format `mc_mappings_catalog`).
         #[arg(long)]
@@ -133,6 +134,7 @@ enum Command {
         /// Dataset revision written as `data_version`.
         #[arg(long)]
         data_version: u64,
+        /// Output directory.
         #[arg(short, long)]
         output: PathBuf,
         /// Generated `mappings` files, one per configuration.
@@ -693,12 +695,19 @@ impl App {
                         .map_err(|e| usage(format!("{}: {e}", path.display())))?;
                     let f = formats::json::read(&bytes[..])
                         .map_err(|e| usage(format!("{}: {e}", path.display())))?;
-                    inputs_prov.push(serde_json::json!({
-                        "file": path.file_name().map(|n| n.to_string_lossy().into_owned()),
-                        "sha256": sources::sha256(&bytes),
-                        "configuration": f.configuration,
-                        "provenance": f.provenance,
-                    }));
+                    // Unknown launchers or loaders are reported by export below.
+                    let key = formats::mc_mappings::identity(&f.configuration)
+                        .ok()
+                        .map(|(l, o)| (f.configuration.minecraft_version.clone(), l, o));
+                    inputs_prov.push((
+                        key,
+                        serde_json::json!({
+                            "file": path.file_name().map(|n| n.to_string_lossy().into_owned()),
+                            "sha256": sources::sha256(&bytes),
+                            "configuration": f.configuration,
+                            "provenance": f.provenance,
+                        }),
+                    ));
                     files.push(f);
                 }
                 let dataset = formats::mc_mappings::export(&catalog, &files, *data_version)
@@ -709,18 +718,54 @@ impl App {
                             errors.join("\n  ")
                         ))
                     })?;
-                write_json(output, &dataset)?;
-                let prov_path = output.with_extension("provenance.json");
                 write_json(
-                    &prov_path,
-                    &serde_json::json!({
-                        "generator": format!("mc_mappings_generator {}", env!("CARGO_PKG_VERSION")),
-                        "data_version": data_version,
-                        "catalog_sha256": sources::sha256(text.as_bytes()),
-                        "inputs": inputs_prov,
-                    }),
+                    &output.join("catalog.json"),
+                    &formats::mc_mappings::CatalogFile {
+                        schema_version: dataset.schema_version,
+                        data_version: dataset.data_version,
+                        catalog: &dataset.catalog,
+                    },
                 )?;
-                println!("{}\n{}", output.display(), prov_path.display());
+                // One directory per configuration, each with its full table: shared profiles
+                // are written once per configuration that uses them.
+                for c in &dataset.configurations {
+                    let p = dataset
+                        .profiles
+                        .iter()
+                        .find(|p| p.profile_id == c.profile_id)
+                        .expect("export links every configuration to a profile");
+                    let dir = output
+                        .join(&c.minecraft_version)
+                        .join(&c.launcher)
+                        .join(&c.loader);
+                    write_json(
+                        &dir.join("mappings.json"),
+                        &formats::mc_mappings::TablesFile {
+                            classes: &p.classes,
+                            fields: &p.fields,
+                            methods: &p.methods,
+                        },
+                    )?;
+                    let key = Some((
+                        c.minecraft_version.clone(),
+                        c.launcher.clone(),
+                        c.loader.clone(),
+                    ));
+                    let (_, input) = inputs_prov
+                        .iter()
+                        .find(|(k, _)| *k == key)
+                        .expect("every configuration comes from one input");
+                    write_json(
+                        &dir.join("provenance.json"),
+                        &serde_json::json!({
+                            "generator": format!("mc_mappings_generator {}", env!("CARGO_PKG_VERSION")),
+                            "data_version": data_version,
+                            "catalog_sha256": sources::sha256(text.as_bytes()),
+                            "input": input,
+                        }),
+                    )?;
+                }
+                println!("{}", output.display());
             }
         }
         Ok(ExitCode::SUCCESS)

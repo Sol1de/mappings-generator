@@ -1,5 +1,5 @@
 #!/usr/bin/env sh
-# Builds the mc-mappings dataset (table format schema 2) for its seventeen target configurations:
+# Builds the mc-mappings data directory (table format schema 2) for its seventeen target configurations:
 # Minecraft 1.21 and 1.21.11 x {standard vanilla, fabric, forge; Lunar, Lunar + Fabric},
 # Minecraft 1.7.10, 1.8 and 1.8.9 x {standard vanilla, forge}, and Lunar 1.8.9.
 #
@@ -29,4 +29,4 @@ done
 "$bin" -q "$@" generate -v 1.8.9 --launcher lunar -l lunar -o "$out/mappings" >/dev/null
 # shellcheck disable=SC2046 # one argument per generated file
 "$bin" mc-mappings --catalog "$here/catalog-v1.json" --data-version "$data_version" \
-  -o "$out/minecraft-v1.json" $(ls "$out"/mappings/*/*.json | grep -v '\.report\.json$')
+  -o "$out/data" $(ls "$out"/mappings/*/*.json | grep -v '\.report\.json$')

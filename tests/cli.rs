@@ -41,62 +41,62 @@ fn schema_is_written_and_validates_fixtures() {
 }
 
 #[test]
-fn exports_an_mc_mappings_dataset_with_shared_profiles() {
+fn exports_one_directory_per_configuration() {
     let dir = tempfile::tempdir().unwrap();
-    let out = dir.path().join("data").join("tables.json");
-    let o = run(
-        dir.path(),
-        &[
-            "mc-mappings",
-            "--catalog",
-            &fixture("catalog.json"),
-            "--data-version",
-            "7",
-            "-o",
-            out.to_str().unwrap(),
-            &fixture("vanilla-1.21.json"),
-            &fixture("lunar-fabric-1.21.json"),
-        ],
-    );
+    let export = |out: &Path| {
+        run(
+            dir.path(),
+            &[
+                "mc-mappings",
+                "--catalog",
+                &fixture("catalog.json"),
+                "--data-version",
+                "7",
+                "-o",
+                out.to_str().unwrap(),
+                &fixture("vanilla-1.21.json"),
+                &fixture("lunar-fabric-1.21.json"),
+            ],
+        )
+    };
+    let out = dir.path().join("data");
+    let o = export(&out);
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
-    let d: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(&out).unwrap()).unwrap();
-    assert_eq!(d["schema_version"], 2);
-    assert_eq!(d["data_version"], 7);
-    assert_eq!(d["configurations"].as_array().unwrap().len(), 2);
-    let lunar = &d["profiles"][0];
-    assert_eq!(lunar["profile_id"], "mc1_21_lunar_fabric");
+    let read = |path: &[&str]| -> serde_json::Value {
+        let file = path.iter().fold(out.clone(), |p, part| p.join(part));
+        serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap()
+    };
+    let c = read(&["catalog.json"]);
+    assert_eq!(c["schema_version"], 2);
+    assert_eq!(c["data_version"], 7);
+    assert!(c["catalog"]["classes"].as_array().is_some());
+    let lunar = read(&["1.21", "lunar", "fabric", "mappings.json"]);
+    assert!(lunar.get("profile_id").is_none());
     assert_eq!(
         lunar["classes"][0]["runtime_name"],
         "net/minecraft/class_310"
     );
     assert_eq!(lunar["methods"][0]["runtime_name"], "method_1551");
     assert_eq!(lunar["methods"][0]["static"], true);
-    assert_eq!(d["profiles"][1]["methods"][1]["runtime_name"], "e");
-    assert!(
-        dir.path()
-            .join("data")
-            .join("tables.provenance.json")
-            .exists()
-    );
+    let vanilla = read(&["1.21", "standard", "none", "mappings.json"]);
+    assert_eq!(vanilla["methods"][1]["runtime_name"], "e");
+    let prov = read(&["1.21", "lunar", "fabric", "provenance.json"]);
+    assert_eq!(prov["data_version"], 7);
+    assert_eq!(prov["input"]["file"], "lunar-fabric-1.21.json");
     // Same inputs, same bytes.
-    let again = dir.path().join("again.json");
-    let o2 = run(
-        dir.path(),
-        &[
-            "mc-mappings",
-            "--catalog",
-            &fixture("catalog.json"),
-            "--data-version",
-            "7",
-            "-o",
-            again.to_str().unwrap(),
-            &fixture("vanilla-1.21.json"),
-            &fixture("lunar-fabric-1.21.json"),
-        ],
-    );
-    assert!(o2.status.success());
-    assert_eq!(std::fs::read(&out).unwrap(), std::fs::read(&again).unwrap());
+    let again = dir.path().join("again");
+    assert!(export(&again).status.success());
+    for path in [
+        "catalog.json",
+        "1.21/lunar/fabric/mappings.json",
+        "1.21/standard/none/provenance.json",
+    ] {
+        assert_eq!(
+            std::fs::read(out.join(path)).unwrap(),
+            std::fs::read(again.join(path)).unwrap(),
+            "{path}"
+        );
+    }
 }
 
 #[test]
@@ -116,7 +116,7 @@ fn missing_catalog_symbol_fails_with_diagnostic() {
             "--data-version",
             "1",
             "-o",
-            dir.path().join("x.json").to_str().unwrap(),
+            dir.path().join("x").to_str().unwrap(),
             &fixture("vanilla-1.21.json"),
         ],
     );
